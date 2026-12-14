@@ -8,6 +8,7 @@
       text-align: center;
       margin: 0;
       padding: 0;
+      font-family: sans-serif;
     }
     svg {
       display: block;
@@ -18,11 +19,120 @@
     .justify {
       text-align: justify;
     }
+    button {
+      cursor: pointer;
+      padding: 3px 8px;
+    }
+
+    /* Modal Backdrop & Dialog Styles */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-backdrop.active {
+      display: flex;
+    }
+    .modal-box {
+      background: #fff;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 18px 22px;
+      width: 90%;
+      max-width: 540px;
+      text-align: left;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.2);
+    }
+    .modal-box.wide {
+      max-width: 900px;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #333;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    .modal-header h3 {
+      margin: 0;
+      font-size: 1.1em;
+    }
+    .path-badge {
+      background: #f0f4f8;
+      border: 1px solid #cbd5e1;
+      padding: 6px 10px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 0.9em;
+      word-break: break-word;
+      margin-bottom: 12px;
+      color: #1e293b;
+    }
+    .dup-banner {
+      display: none;
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      color: #92400e;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 0.88em;
+      margin-bottom: 12px;
+      line-height: 1.4;
+    }
+    .dup-banner.danger {
+      background: #fee2e2;
+      border-color: #ef4444;
+      color: #991b1b;
+    }
+    .status-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 12px;
+      font-size: 0.8em;
+      font-weight: bold;
+      text-decoration: none;
+    }
+    .status-submitted {
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+    }
+    .status-pending {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+    }
+    .db-table-wrapper {
+      max-height: 360px;
+      overflow-y: auto;
+      border: 1px solid #ccc;
+      margin-top: 10px;
+    }
+    table.db-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9em;
+    }
+    table.db-table th, table.db-table td {
+      border: 1px solid #ddd;
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    table.db-table th {
+      background: #f4f4f4;
+      position: sticky;
+      top: 0;
+    }
   </style>
 </head>
 <body>
 
-  <!-- TOP BAR -->
   <div id="top-bar" style="
     display: flex;
     flex-direction: column;
@@ -37,39 +147,85 @@
     z-index: 100;
   ">
 
-    <!-- ROW 1: Title -->
-    <h1 style="margin: 0 0 8px 0; font-size: 2em; font-family: sans-serif; white-space: nowrap;">
-      LiMi-Model Viewer
-    </h1>
+    <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; margin-bottom: 8px; gap: 8px;">
+      <div style="flex: 1; display: flex; justify-content: flex-start;">
+        <button id="viewer-feedback-btn" style="background: #eef2ff; border: 1px solid #6366f1; color: #3730a3; border-radius: 4px; font-weight: bold;">
+          Submit Viewer Comment
+        </button>
+      </div>
 
-    <!-- ROW 2: Instructions · Search · Legend -->
+      <h1 style="margin: 0; font-size: 2em; white-space: nowrap;">
+        LiMi-Model Viewer
+      </h1>
+
+      <div style="flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 6px; font-size: 0.9em;">
+        <div id="logged-out-view" style="display: flex; align-items: center; gap: 4px;">
+          <input type="text" id="username-input" placeholder="Enter name / ORCID..." style="width: 150px; padding: 3px 6px;">
+          <button id="login-btn">Log In</button>
+        </div>
+        <div id="logged-in-view" style="display: none; align-items: center; gap: 6px;">
+          <span style="background: #e6f4ea; border: 1px solid #a8dab5; padding: 3px 8px; border-radius: 4px; color: #137333;">
+            User: <strong id="current-user-label"></strong>
+          </span>
+          <button id="logout-btn">Log Out</button>
+        </div>
+        <button id="view-db-btn" title="View logged node suggestions">Suggestions Log (<span id="comment-count">0</span>)</button>
+      </div>
+    </div>
+
     <div style="display: flex; align-items: flex-start; justify-content: space-between; width: 100%; gap: 10px;">
 
-      <!-- LEFT: Instructions -->
-      <div style="font-family: sans-serif; background: rgba(255,255,255,0.9); padding: 6px 10px; border-radius: 4px; border: 1px solid #ccc; max-width: 600px;">
+      <div style="background: rgba(255,255,255,0.9); padding: 6px 10px; border-radius: 4px; border: 1px solid #ccc; max-width: 320px;">
         <details>
           <summary style="cursor: pointer; font-weight: bold;">Instructions</summary>
           <p style="text-align: left; margin: 8px 0 0 0; font-size: 0.9em;">
             This viewer provides an <strong>interactive interface for exploring the LiMi-Model</strong> — the Light Microscopy Model developed and maintained by <a href="https://quarep.org">QUAREP-LiMi</a> to standardize microscopy metadata specifications.
             <br><br>
-            <u>To navigate</u>: click <strong>the center</strong> of any node to expand or collapse its sub-elements and attributes. Click the <strong>"i" icon</strong> on any node to view a detailed description of that element.
-            Nodes shown with a <strong>light grey fill and colored border are attributes</strong>, describing the specific characteristics captured for each element.
-            <br><br>
-            <u>To search</u>: type a term in the search box and click <strong>Search</strong>. All matching nodes will be highlighted in red. Click on a highlighted node to collapse all other branches and expand that node's children, making it your new starting point for exploration. Click <strong>Clear</strong> to return to the default view.
+            To navigate: click the center of any node to expand or collapse its sub-elements and attributes. Click <strong>"i"</strong> to view a node's description, or log in and click <strong>"C"</strong> to suggest a schema change on GitHub. Use <strong>"Submit Viewer Comment"</strong> in the top-left to report UI bugs or viewer feature requests.
+            Nodes shown with a <strong>light grey fill and colored border are terminal attributes</strong>.
           </p>
         </details>
       </div>
 
-      <!-- CENTER: Search -->
-      <div style="font-family: sans-serif; background: rgba(255,255,255,0.9); padding: 6px 10px; border-radius: 4px; border: 1px solid #ccc;">
-        <input type="text" id="search-input" placeholder="Search nodes...">
-        <button id="search-btn">Search</button>
-        <button id="clear-btn">Clear</button>
-        <span id="search-status"></span>
+      <div style="
+        background: rgba(255,255,255,0.9); 
+        padding: 6px 12px; 
+        border-radius: 4px; 
+        border: 1px solid #ccc; 
+        display: flex; 
+        align-items: center; 
+        gap: 12px; 
+        flex-wrap: wrap; 
+        justify-content: center;
+      ">
+        <div style="display: flex; align-items: center; gap: 4px;">
+          <input type="text" id="search-input" placeholder="Search nodes..." style="width: 130px;">
+          <button id="search-btn">Search</button>
+          <button id="clear-btn">Clear</button>
+          <span id="search-status" style="font-size: 0.85em; font-weight: bold; color: #555;"></span>
+        </div>
+
+        <div style="height: 18px; border-left: 1px solid #ccc;"></div>
+
+        <div id="tier-controls" style="display: flex; align-items: center; gap: 6px; font-size: 0.9em;">
+          <strong>Tier:</strong>
+          <label><input type="radio" name="tier-option" value="1"> 1</label>
+          <label><input type="radio" name="tier-option" value="2"> 2</label>
+          <label><input type="radio" name="tier-option" value="3"> 3</label>
+          <label><input type="radio" name="tier-option" value="none"> None</label>
+          <label><input type="radio" name="tier-option" value="all" checked> All</label>
+          <button id="display-tier-btn">Display</button>
+        </div>
+
+        <div style="height: 18px; border-left: 1px solid #ccc;"></div>
+
+        <div style="display: flex; align-items: center; gap: 4px;">
+          <button id="expand-all-btn">Expand All</button>
+          <button id="collapse-all-btn">Collapse All</button>
+        </div>
       </div>
 
-      <!-- RIGHT: Legend -->
-      <div style="font-family: sans-serif; background: rgba(255,255,255,0.9); padding: 6px 10px; border-radius: 4px; border: 1px solid #ccc; max-width: 1000px;">
+      <div style="background: rgba(255,255,255,0.9); padding: 6px 10px; border-radius: 4px; border: 1px solid #ccc; max-width: 320px;">
         <details>
           <summary style="cursor: pointer; font-weight: bold;">Legend</summary>
           <div style="text-align: left; font-size: 0.9em;">
@@ -104,14 +260,101 @@
     </div>
   </div>
 
-  <!-- CHART -->
-  <svg id="chart" width="90%" height="800"></svg>
 
-  <!-- SCRIPTS -->
+  <svg id="chart" width="90%" height="800" style="margin-top: 10px;"></svg>
+
+
+  <div id="comment-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Submit Schema Node Suggestion</h3>
+        <button id="close-comment-modal">✕</button>
+      </div>
+      <div style="font-size: 0.85em; color: #555; margin-bottom: 4px;">Node Path:</div>
+      <div id="comment-node-path" class="path-badge"></div>
+      
+
+      <div id="duplicate-check-banner" class="dup-banner"></div>
+
+      <div style="font-size: 0.85em; color: #555; margin-bottom: 4px;">
+        Contributor: <strong id="comment-author-display"></strong>
+      </div>
+      <textarea id="comment-textarea" rows="5" placeholder="Write your suggestion for this schema element or attribute..." style="width: 100%; box-sizing: border-box; padding: 8px; font-family: sans-serif; margin-top: 6px; border: 1px solid #ccc; border-radius: 4px;"></textarea>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
+        <button id="cancel-comment-btn">Cancel</button>
+        <button id="submit-comment-btn" style="background: #2563eb; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; font-weight: bold;">Open on GitHub</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="viewer-feedback-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Submit Viewer Comment</h3>
+        <button id="close-viewer-modal">✕</button>
+      </div>
+      <p style="font-size: 0.85em; color: #444; margin: 0 0 10px 0;">
+        Have feedback about the viewer's interface, search, or display? Submit an issue directly to the <strong>LiMi-Viewer Repository</strong>.
+      </p>
+      <div style="margin-bottom: 8px;">
+        <label style="font-size: 0.85em; font-weight: bold; display: block; margin-bottom: 4px;">Category:</label>
+        <select id="viewer-feedback-type" style="width: 100%; padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
+          <option value="enhancement">Feature Request / UI Improvement</option>
+          <option value="bug">Bug Report</option>
+          <option value="documentation">Documentation / Instructions</option>
+        </select>
+      </div>
+      <div style="margin-bottom: 8px;">
+        <label style="font-size: 0.85em; font-weight: bold; display: block; margin-bottom: 4px;">Summary Title:</label>
+        <input type="text" id="viewer-feedback-title" placeholder="Brief summary of your suggestion..." style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
+      </div>
+      <div>
+        <label style="font-size: 0.85em; font-weight: bold; display: block; margin-bottom: 4px;">Details:</label>
+        <textarea id="viewer-feedback-body" rows="4" placeholder="Describe the improvement or issue..." style="width: 100%; box-sizing: border-box; padding: 8px; font-family: sans-serif; border: 1px solid #ccc; border-radius: 4px;"></textarea>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
+        <button id="cancel-viewer-btn">Cancel</button>
+        <button id="submit-viewer-btn" style="background: #4f46e5; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; font-weight: bold;">Open Viewer Issue</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="db-modal" class="modal-backdrop">
+    <div class="modal-box wide">
+      <div class="modal-header">
+        <h3>My Suggestions Log</h3>
+        <div style="display: flex; gap: 8px;">
+          <button id="refresh-status-btn">Refresh GitHub Status</button>
+          <button id="export-csv-btn">Export CSV</button>
+          <button id="clear-db-btn" style="color: #b91c1c;">Clear Local Log</button>
+          <button id="close-db-modal">✕</button>
+        </div>
+      </div>
+      <div class="db-table-wrapper">
+        <table class="db-table">
+          <thead>
+            <tr>
+              <th style="width: 30%;">Target / Node Path</th>
+              <th style="width: 30%;">Suggestion</th>
+              <th style="width: 14%;">GitHub Status</th>
+              <th style="width: 14%;">User &amp; Date</th>
+              <th style="width: 12%;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="db-table-body">
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+
   <script src="https://d3js.org/d3.v7.min.js"></script>
-  <script src="LiMi_Viewer.js"></script>
+  <script type="module" src="./js/main.js"></script>
 
-  <!-- BOTTOM BAR -->
+
   <div id="bottom-bar" style="
     position: fixed;
     bottom: 0;
@@ -124,7 +367,7 @@
     justify-content: flex-start;
     z-index: 100;
   ">
-    <div style="font-family: sans-serif; background: rgba(255,255,255,0.9); padding: 4px 10px; border-radius: 4px; border: 1px solid #ccc; font-size: 0.85em;">
+    <div style="background: rgba(255,255,255,0.9); padding: 4px 10px; border-radius: 4px; border: 1px solid #ccc; font-size: 0.85em;">
       <details>
         <summary style="cursor: pointer; font-weight: bold;">Credits</summary>
         <p style="text-align: left; margin: 6px 0 0 0; max-width: 420px;">
