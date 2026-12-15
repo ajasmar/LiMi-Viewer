@@ -190,15 +190,15 @@ function update(source) {
       if (!user) return "#888";
       return hasLocalUserComment(dashPath(d), user) ? "#15803d" : "#000";
     })
-    .on("click", (e, d) => {
-      e.stopPropagation();
-      if (!getCurrentUser()) {
-        alert("Please log in with your name or ORCID in the top-right bar before adding a suggestion.");
-        document.getElementById("username-input")?.focus();
-        return;
-      }
-      controls.openCommentModal(d);
-    });
+	.on("click", (e, d) => {
+		  e.stopPropagation();
+		  if (!getCurrentUser()) {
+			alert("Please enter your First Name and Last Name in the top-right bar before adding a suggestion.");
+			document.getElementById("first-name-input")?.focus();
+			return;
+		  }
+		  controls.openCommentModal(d);
+		});
 
   const nodeUpdate = enter.merge(nodeSel);
 

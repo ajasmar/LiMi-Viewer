@@ -1,4 +1,5 @@
 import { CONFIG, getRembiCategory } from "./config.js";
+
 import {
   childAccessor,
   nodeLabel,
@@ -9,8 +10,10 @@ import {
   collapseSubtree,
   expandSubtree
 } from "./treeHelpers.js";
+
 import {
   getCurrentUser,
+  getCurrentUserProfile,
   setCurrentUser,
   getCommentsDB,
   saveCommentToLocalHistory,
@@ -54,14 +57,18 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
   }
 
   // --- Node Comment Modal + Live GitHub Duplicate Check ---
-  async function openCommentModal(d) {
+async function openCommentModal(d) {
     activeCommentNode = d;
     const path = dashPath(d);
     const user = getCurrentUser();
 
     document.getElementById("comment-node-path").textContent = path;
     document.getElementById("comment-author-display").textContent = user;
+    document.getElementById("comment-brief-title").value = "";
     document.getElementById("comment-textarea").value = "";
+    document.querySelectorAll('#comment-tag-options input[type="checkbox"]').forEach(cb => {
+      cb.checked = false;
+    });
 
     const banner = document.getElementById("duplicate-check-banner");
     banner.className = "dup-banner";
@@ -69,7 +76,7 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
     banner.textContent = "Checking GitHub for existing suggestions on this node...";
 
     document.getElementById("comment-modal").classList.add("active");
-    document.getElementById("comment-textarea").focus();
+    document.getElementById("comment-brief-title").focus();
 
     const checkResult = await checkExistingGitHubIssue(path, user);
 
@@ -355,46 +362,77 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
   }
 
   // --- Event Listeners ---
-  document.getElementById("login-btn").addEventListener("click", () => {
-    const input = document.getElementById("username-input");
-    if (!input.value.trim()) return alert("Please enter your name or ORCID to log in.");
-    setCurrentUser(input.value);
-    input.value = "";
-    syncAuthUI();
-  });
+function handleLoginSubmit() {
+    const firstInput = document.getElementById("first-name-input");
+    const lastInput = document.getElementById("last-name-input");
+    const orcidInput = document.getElementById("orcid-input");
 
-  document.getElementById("username-input").addEventListener("keypress", e => {
-    if (e.key === "Enter") document.getElementById("login-btn").click();
+    try {
+      setCurrentUser({
+        firstName: firstInput.value,
+        lastName: lastInput.value,
+        orcid: orcidInput.value
+      });
+      firstInput.value = "";
+      lastInput.value = "";
+      orcidInput.value = "";
+      syncAuthUI();
+    } catch (err) {
+      alert(err.message);
+      if (!firstInput.value.trim()) firstInput.focus();
+      else if (!lastInput.value.trim()) lastInput.focus();
+      else orcidInput.focus();
+    }
+  }
+
+  document.getElementById("login-btn").addEventListener("click", handleLoginSubmit);
+
+  ["first-name-input", "last-name-input", "orcid-input"].forEach(id => {
+    document.getElementById(id).addEventListener("keypress", e => {
+      if (e.key === "Enter") handleLoginSubmit();
+    });
   });
 
   document.getElementById("logout-btn").addEventListener("click", () => {
-    setCurrentUser("");
+    setCurrentUser(null);
     syncAuthUI();
   });
 
   // Schema Node Comment Modal
   document.getElementById("close-comment-modal").addEventListener("click", closeCommentModal);
   document.getElementById("cancel-comment-btn").addEventListener("click", closeCommentModal);
-
   document.getElementById("submit-comment-btn").addEventListener("click", () => {
     const user = getCurrentUser();
+    const userProfile = getCurrentUserProfile();
     if (!activeCommentNode || !user) return;
+
+    const briefTitle = document.getElementById("comment-brief-title").value.trim(); // Optional
     const suggestion = document.getElementById("comment-textarea").value.trim();
-    if (!suggestion) return alert("Please enter a suggestion before submitting.");
+
+    if (!suggestion) return alert("Please enter your suggestion details before submitting.");
+
+    const selectedTags = Array.from(
+      document.querySelectorAll('#comment-tag-options input[type="checkbox"]:checked')
+    ).map(cb => cb.value);
 
     const rawTier = activeCommentNode.data?.tier;
+    const tierStr =
+      rawTier !== undefined && rawTier !== null && rawTier !== "" ? String(rawTier) : "";
+
     const entry = {
       type: "schema",
       path: dashPath(activeCommentNode),
+      briefTitle,
+      tags: selectedTags,
       suggestion,
       user,
+      userProfile,
       timestamp: new Date().toLocaleString(),
       meta: {
         nodeName: nodeLabel(activeCommentNode),
         kind: activeCommentNode.data?.kind || "element",
-        tier: rawTier !== undefined && rawTier !== null && rawTier !== "" ? String(rawTier) : "none",
+        tier: tierStr,
         category: getRembiCategory(activeCommentNode.data?.color),
-        topBranch: activeCommentNode.ancestors().reverse()[1]?.data?.name || "Root",
         currentDef: getDescription(activeCommentNode)
       }
     };
@@ -417,7 +455,6 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
 
   document.getElementById("close-viewer-modal").addEventListener("click", () => viewerModal.classList.remove("active"));
   document.getElementById("cancel-viewer-btn").addEventListener("click", () => viewerModal.classList.remove("active"));
-
   document.getElementById("submit-viewer-btn").addEventListener("click", () => {
     const rawTitle = document.getElementById("viewer-feedback-title").value.trim();
     const details = document.getElementById("viewer-feedback-body").value.trim();
@@ -427,8 +464,9 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
       return alert("Please provide both a summary title and details for your viewer suggestion.");
     }
 
-    const formattedTitle = `[Viewer] ${rawTitle}`;
+    const formattedTitle = `[${category}] ${rawTitle}`;
     const user = getCurrentUser() || "Anonymous";
+    const userProfile = getCurrentUserProfile();
     const timestamp = new Date().toLocaleString();
 
     saveCommentToLocalHistory({
@@ -437,6 +475,7 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
       suggestion: details,
       category,
       user,
+      userProfile,
       timestamp
     });
     updateCommentCount();
@@ -445,6 +484,7 @@ export function initControls({ getRoot, setRoot, update, centerNode, getTierFilt
       category,
       title: formattedTitle,
       details,
+      userProfile,
       user,
       timestamp
     });

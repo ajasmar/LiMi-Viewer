@@ -1,18 +1,84 @@
 import { CONFIG, getRembiCategory } from "./config.js";
 import { nodeLabel, getDescription } from "./treeHelpers.js";
 
-let currentUser = localStorage.getItem(CONFIG.STORAGE_KEYS.USER) || "";
-
-export const getCurrentUser = () => currentUser;
-
-export function setCurrentUser(username) {
-  currentUser = username.trim();
-  if (currentUser) {
-    localStorage.setItem(CONFIG.STORAGE_KEYS.USER, currentUser);
-  } else {
-    localStorage.removeItem(CONFIG.STORAGE_KEYS.USER);
+function loadStoredUser() {
+  const raw = localStorage.getItem(CONFIG.STORAGE_KEYS.USER);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.firstName) {
+      return parsed;
+    }
+  } catch {
+    // Legacy plain-string fallback
   }
-  return currentUser;
+  const match = raw.match(/^(.*?)\s*(?:\(([\dX-]+)\))?$/i);
+  const fullName = (match?.[1] || raw).trim();
+  const parts = fullName.split(/\s+/);
+  return {
+    firstName: parts[0] || "",
+    lastName: parts.slice(1).join(" ") || parts[0] || "",
+    fullName,
+    orcid: (match?.[2] || "").toUpperCase()
+  };
+}
+
+let currentUserObj = loadStoredUser();
+
+// Returns display string for UI badges (e.g., "Jane Doe (0000-0002-1825-0097)" or "Jane Doe")
+export const getCurrentUser = () => {
+  if (!currentUserObj) return "";
+  return currentUserObj.orcid
+    ? `${currentUserObj.fullName} (${currentUserObj.orcid})`
+    : currentUserObj.fullName;
+};
+
+// Returns structured user object { firstName, lastName, fullName, orcid }
+export const getCurrentUserProfile = () => currentUserObj;
+
+export function isValidORCID(orcid) {
+  const clean = orcid.replace(/\s+/g, "").toUpperCase();
+  if (!/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(clean)) return false;
+
+  const digits = clean.replace(/-/g, "");
+  let total = 0;
+  for (let i = 0; i < 15; i++) {
+    total = (total + parseInt(digits[i], 10)) * 2;
+  }
+  const remainder = total % 11;
+  const result = (12 - remainder) % 11;
+  const checkDigit = result === 10 ? "X" : String(result);
+  return checkDigit === digits[15];
+}
+
+export function setCurrentUser(profile) {
+  if (!profile) {
+    currentUserObj = null;
+    localStorage.removeItem(CONFIG.STORAGE_KEYS.USER);
+    return "";
+  }
+
+  const firstName = (profile.firstName || "").trim();
+  const lastName = (profile.lastName || "").trim();
+  const orcid = (profile.orcid || "").trim().toUpperCase();
+
+  if (!firstName || !lastName) {
+    throw new Error("Both First Name and Last Name are required.");
+  }
+
+  if (orcid && !isValidORCID(orcid)) {
+    throw new Error("Invalid ORCID format or checksum. Use 0000-0000-0000-0000 or leave blank.");
+  }
+
+  currentUserObj = {
+    firstName,
+    lastName,
+    fullName: `${firstName} ${lastName}`,
+    orcid
+  };
+
+  localStorage.setItem(CONFIG.STORAGE_KEYS.USER, JSON.stringify(currentUserObj));
+  return getCurrentUser();
 }
 
 export function getCommentsDB() {
@@ -31,7 +97,7 @@ export function saveCommentToLocalHistory(entry) {
   const db = getCommentsDB();
   db.push({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    type: entry.type || "schema", // "schema" | "viewer"
+    type: entry.type || "schema",
     submitted: false,
     issueUrl: null,
     issueNumber: null,
@@ -47,16 +113,38 @@ export function clearCommentsDB() {
 export function hasLocalUserComment(nodePath, user) {
   if (!user) return false;
   return getCommentsDB().some(
-    row => (row.type || "schema") === "schema" &&
+    row =>
+      (row.type || "schema") === "schema" &&
       row.path === nodePath &&
       row.user.toLowerCase() === user.toLowerCase()
   );
 }
 
+function extractContributorName(entry) {
+  if (entry.userProfile?.fullName) return entry.userProfile.fullName;
+  return String(entry.user || "").replace(/\s*\([\dX-]+\)\s*$/i, "").trim();
+}
+
+function extractContributorLastName(entry) {
+  if (entry.userProfile?.lastName) return entry.userProfile.lastName;
+  const full = extractContributorName(entry);
+  const parts = full.split(/\s+/);
+  return parts.length > 1 ? parts.slice(1).join(" ") : (parts[0] || "Contributor");
+}
+
+function extractContributorORCID(entry) {
+  if (entry.userProfile && entry.userProfile.orcid !== undefined) {
+    return entry.userProfile.orcid;
+  }
+  const match = String(entry.user || "").match(/\(([\dX-]+)\)/i);
+  return match ? match[1].toUpperCase() : "";
+}
+
 // Live GitHub Search API check for existing open issues on a schema node
-export async function checkExistingGitHubIssue(nodePath, user) {
+export async function checkExistingGitHubIssue(nodePath, userDisplay) {
   const repoQualifier = `repo:${CONFIG.SCHEMA_GITHUB_OWNER}/${CONFIG.SCHEMA_GITHUB_REPO}`;
   const query = encodeURIComponent(`${repoQualifier} is:issue is:open "${nodePath}" in:body`);
+  const contributorName = String(userDisplay || "").replace(/\s*\([\dX-]+\)\s*$/i, "").trim().toLowerCase();
 
   try {
     const res = await fetch(`https://api.github.com/search/issues?q=${query}&per_page=20`, {
@@ -67,13 +155,15 @@ export async function checkExistingGitHubIssue(nodePath, user) {
     const data = await res.json();
     const items = data.items || [];
 
-    const userDuplicate = items.find(
-      item =>
-        item.body &&
-        item.body.includes(`node_path: "${nodePath}"`) &&
-        user &&
-        item.body.toLowerCase().includes(`contributor: "${user.toLowerCase()}"`)
-    );
+    const userDuplicate = items.find(item => {
+      const body = (item.body || "").toLowerCase();
+      const hasPath = item.body && item.body.includes(`node_path: "${nodePath}"`);
+      const hasUser =
+        contributorName &&
+        (body.includes(`contributor_name: "${contributorName}"`) ||
+          body.includes(`contributor: "${userDisplay.toLowerCase()}"`));
+      return hasPath && hasUser;
+    });
 
     const anyNodeIssue = items.find(
       item => item.body && item.body.includes(`node_path: "${nodePath}"`)
@@ -105,7 +195,7 @@ export async function syncLogWithGitHub() {
 
     if (hasSchemaEntries) {
       const qSchema = encodeURIComponent(
-        `repo:${CONFIG.SCHEMA_GITHUB_OWNER}/${CONFIG.SCHEMA_GITHUB_REPO} is:issue label:schema-suggestion`
+        `repo:${CONFIG.SCHEMA_GITHUB_OWNER}/${CONFIG.SCHEMA_GITHUB_REPO} is:issue "node_path:" in:body`
       );
       requests.push(
         fetch(`https://api.github.com/search/issues?q=${qSchema}&per_page=100`, {
@@ -118,7 +208,7 @@ export async function syncLogWithGitHub() {
 
     if (hasViewerEntries) {
       const qViewer = encodeURIComponent(
-        `repo:${CONFIG.VIEWER_GITHUB_OWNER}/${CONFIG.VIEWER_GITHUB_REPO} is:issue in:title "[Viewer]"`
+        `repo:${CONFIG.VIEWER_GITHUB_OWNER}/${CONFIG.VIEWER_GITHUB_REPO} is:issue "component: \\"LiMi-Model Viewer\\"" in:body`
       );
       requests.push(
         fetch(`https://api.github.com/search/issues?q=${qViewer}&per_page=100`, {
@@ -137,42 +227,28 @@ export async function syncLogWithGitHub() {
       if (entryType === "viewer") {
         const match = viewerIssues.find(issue => {
           const body = issue.body || "";
-          const titleMatches = issue.title === entry.path;
-          const snippetMatches = body.includes(entry.suggestion.slice(0, 40));
-          return titleMatches || snippetMatches;
+          return issue.title === entry.path || body.includes(entry.suggestion.slice(0, 40));
         });
-
-        if (match) {
-          return {
-            ...entry,
-            submitted: true,
-            issueUrl: match.html_url,
-            issueNumber: match.number,
-            issueState: match.state
-          };
-        }
-        return entry;
+        return match
+          ? { ...entry, submitted: true, issueUrl: match.html_url, issueNumber: match.number, issueState: match.state }
+          : entry;
       }
 
-      // Schema entry matching
+      const contributorName = extractContributorName(entry).toLowerCase();
       const match = schemaIssues.find(issue => {
         const body = issue.body || "";
+        const bodyLower = body.toLowerCase();
         const hasPath = body.includes(`node_path: "${entry.path}"`);
-        const hasUser = body.toLowerCase().includes(`contributor: "${entry.user.toLowerCase()}"`);
+        const hasUser =
+          bodyLower.includes(`contributor_name: "${contributorName}"`) ||
+          bodyLower.includes(`contributor: "${entry.user.toLowerCase()}"`);
         const hasSnippet = body.includes(entry.suggestion.slice(0, 40));
         return hasPath && (hasUser || hasSnippet);
       });
 
-      if (match) {
-        return {
-          ...entry,
-          submitted: true,
-          issueUrl: match.html_url,
-          issueNumber: match.number,
-          issueState: match.state
-        };
-      }
-      return entry;
+      return match
+        ? { ...entry, submitted: true, issueUrl: match.html_url, issueNumber: match.number, issueState: match.state }
+        : entry;
     });
 
     saveDB(updated);
@@ -189,7 +265,7 @@ function escapeYAMLString(val) {
     .replace(/\r?\n/g, " ");
 }
 
-// Build & open pre-filled GitHub Issue for a Schema Node (accepts live D3 node OR stored metadata)
+// Build & open pre-filled GitHub Issue for a Schema Node
 export function openGitHubIssuePrefilled(entry, node = null) {
   const meta = node
     ? {
@@ -198,36 +274,50 @@ export function openGitHubIssuePrefilled(entry, node = null) {
         tier:
           node.data?.tier !== undefined && node.data?.tier !== null && node.data?.tier !== ""
             ? String(node.data.tier)
-            : "none",
+            : "",
         category: getRembiCategory(node.data?.color),
-        topBranch: node.ancestors().reverse()[1]?.data?.name || "Root",
         currentDef: getDescription(node)
       }
     : entry.meta || {
         nodeName: entry.path.split("-").pop() || entry.path,
         kind: "element",
-        tier: "none",
+        tier: "",
         category: "General",
-        topBranch: entry.path.split("-")[1] || "Root",
         currentDef: ""
       };
 
-  const labels = [
-    "schema-suggestion",
-    `tier-${meta.tier}`,
-    `kind-${meta.kind}`,
-    meta.category.toLowerCase().replace(/\s+/g, "-")
-  ].join(",");
+  const labelSet = new Set(["schema-suggestion"]);
+  if (["1", "2", "3"].includes(String(meta.tier))) {
+    labelSet.add(`tier-${meta.tier}`);
+  }
+  if (Array.isArray(entry.tags)) {
+    entry.tags.forEach(tag => {
+      if (tag) labelSet.add(tag);
+    });
+  }
+
+  const labels = Array.from(labelSet).join(",");
+  const lastName = extractContributorLastName(entry);
+  const fullName = extractContributorName(entry);
+  const orcid = extractContributorORCID(entry);
+  const briefTitle = (entry.briefTitle || "").trim();
+
+  // Title format: "LastName -- [NodeName]" or "LastName -- [NodeName] Brief title"
+  const issueTitle = briefTitle
+    ? `${lastName} -- [${meta.nodeName}] ${briefTitle}`
+    : `${lastName} -- [${meta.nodeName}]`;
 
   const body = [
     `---`,
-    `node_path: "${escapeYAMLString(entry.path)}"`,
-    `node_name: "${escapeYAMLString(meta.nodeName)}"`,
-    `kind: "${escapeYAMLString(meta.kind)}"`,
-    `tier: "${escapeYAMLString(meta.tier)}"`,
-    `category: "${escapeYAMLString(meta.category)}"`,
-    `contributor: "${escapeYAMLString(entry.user)}"`,
-    `date: "${escapeYAMLString(entry.timestamp)}"`,
+    `Node Path: "${escapeYAMLString(entry.path)}"`,
+    `Node Name: "${escapeYAMLString(meta.nodeName)}"`,
+    `Node Kind: "${escapeYAMLString(meta.kind)}"`,
+    `Node Tier: "${escapeYAMLString(meta.tier || "none")}"`,
+    `REMBI Category: "${escapeYAMLString(meta.category)}"`,
+    `Suggestion category: "${escapeYAMLString(Array.from(labelSet).join(", "))}"`,
+    `Contributor Name: "${escapeYAMLString(fullName)}"`,
+    `ORCID: "${escapeYAMLString(orcid)}"`,
+    `Date: "${escapeYAMLString(entry.timestamp)}"`,
     `---`,
     ``,
     ...(meta.currentDef
@@ -238,7 +328,7 @@ export function openGitHubIssuePrefilled(entry, node = null) {
   ].join("\n");
 
   const params = new URLSearchParams({
-    title: `[${meta.topBranch}] ${entry.path}`,
+    title: issueTitle,
     body,
     labels
   });
@@ -248,14 +338,23 @@ export function openGitHubIssuePrefilled(entry, node = null) {
 }
 
 // Build & open pre-filled GitHub Issue for the separate Viewer Repo
-export function openViewerFeedbackIssue({ category, title, details, user, timestamp }) {
-  const cleanTitle = title.startsWith("[Viewer]") ? title : `[Viewer] ${title}`;
+export function openViewerFeedbackIssue({ category, title, details, userProfile, user, timestamp }) {
+  const cat = (category || "enhancement").trim();
+  const rawTitle = title.trim();
+  const formattedTitle = rawTitle.startsWith(`[${cat}]`) ? rawTitle : `[${cat}] ${rawTitle}`;
+
+  const fullName =
+    userProfile?.fullName ||
+    String(user || "Anonymous").replace(/\s*\([\dX-]+\)\s*$/i, "").trim();
+  const orcid = userProfile?.orcid || "";
+
   const body = [
     `---`,
-    `component: "LiMi-Model Viewer"`,
-    `category: "${escapeYAMLString(category)}"`,
-    `contributor: "${escapeYAMLString(user || "Anonymous")}"`,
-    `date: "${escapeYAMLString(timestamp || new Date().toLocaleString())}"`,
+    `Component: "LiMi-Model Viewer"`,
+    `Submission Category: "${escapeYAMLString(cat)}"`,
+    `Contributor Name: "${escapeYAMLString(fullName)}"`,
+    `ORCID: "${escapeYAMLString(orcid)}"`,
+    `Date: "${escapeYAMLString(timestamp || new Date().toLocaleString())}"`,
     `---`,
     ``,
     `**Description**`,
@@ -263,17 +362,16 @@ export function openViewerFeedbackIssue({ category, title, details, user, timest
   ].join("\n");
 
   const params = new URLSearchParams({
-    title: cleanTitle,
+    title: formattedTitle,
     body,
-    labels: category
+    labels: cat
   });
 
   const url = `https://github.com/${CONFIG.VIEWER_GITHUB_OWNER}/${CONFIG.VIEWER_GITHUB_REPO}/issues/new?${params.toString()}`;
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-// Resubmit from Suggestion History:
-// Creates a new GitHub Issue if none exists, OR opens the existing open issue to add a comment
+// Resubmit from Suggestion History
 export async function resubmitOrCommentEntry(entry) {
   const entryType = entry.type || "schema";
   let existingIssue = null;
@@ -294,13 +392,11 @@ export async function resubmitOrCommentEntry(entry) {
     }
   } else {
     const check = await checkExistingGitHubIssue(entry.path, entry.user);
-    // Prefer the user's own open issue on this node, or any open issue on this node
     existingIssue = check.userDuplicate || check.anyNodeIssue || null;
   }
 
-  // Case A: An open GitHub issue already exists -> Copy suggestion & open issue comment box
   if (existingIssue) {
-    const commentText = `**Follow-up suggestion from ${entry.user || "Contributor"}:**\n\n${entry.suggestion}`;
+    const commentText = `**Follow-up suggestion from ${extractContributorName(entry) || "Contributor"}:**\n\n${entry.suggestion}`;
     try {
       await navigator.clipboard.writeText(commentText);
       alert(
@@ -317,12 +413,12 @@ export async function resubmitOrCommentEntry(entry) {
     return { action: "commented", issue: existingIssue };
   }
 
-  // Case B: No open issue exists -> Create a new pre-filled GitHub Issue
   if (entryType === "viewer") {
     openViewerFeedbackIssue({
       category: entry.category || "enhancement",
       title: entry.path,
       details: entry.suggestion,
+      userProfile: entry.userProfile,
       user: entry.user,
       timestamp: entry.timestamp
     });
@@ -340,17 +436,20 @@ export function exportDBToCSV() {
     return;
   }
 
-  const headers = ["Type", "Node Path / Title", "Suggestion", "GitHub Status", "GitHub URL", "User", "Timestamp"];
+  const headers = ["Type", "Node Path / Title", "Brief Title", "Tags", "Suggestion", "GitHub Status", "GitHub URL", "Contributor", "ORCID", "Timestamp"];
   const csvRows = [
     headers.join(","),
     ...db.map(row =>
       [
         (row.type || "schema").toUpperCase(),
         row.path,
+        row.briefTitle || "",
+        Array.isArray(row.tags) ? row.tags.join("; ") : "",
         row.suggestion,
         row.submitted ? `Submitted (#${row.issueNumber})` : "Draft / Not Submitted",
         row.issueUrl || "",
-        row.user,
+        extractContributorName(row),
+        extractContributorORCID(row),
         row.timestamp
       ]
         .map(v => `"${String(v).replace(/"/g, '""')}"`)
